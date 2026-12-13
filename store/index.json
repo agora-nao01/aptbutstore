@@ -4,42 +4,54 @@
     "display_name": "Firefox",
     "description": "Navegador web rapido e aberto.",
     "category": "Internet",
-    "icon": "store/icons/firefox.png"
+    "icon": "store/icons/firefox.png",
+    "aliases": ["mozilla firefox", "navegador", "browser"],
+    "keywords": ["web", "internet", "mozilla"]
   },
   {
     "name": "chromium",
     "display_name": "Chromium",
     "description": "Navegador de codigo aberto baseado no Chromium.",
     "category": "Internet",
-    "icon": "store/icons/chromium.png"
+    "icon": "store/icons/chromium.png",
+    "aliases": ["chrome open source", "navegador"],
+    "keywords": ["web", "internet", "browser"]
   },
   {
     "name": "code",
     "display_name": "Visual Studio Code",
     "description": "Editor de codigo e ambiente de desenvolvimento.",
     "category": "Desenvolvimento",
-    "icon": "store/icons/code.svg"
+    "icon": "store/icons/code.svg",
+    "aliases": ["vscode", "visual studio", "vs code"],
+    "keywords": ["programacao", "ide", "typescript", "python", "javascript"]
   },
   {
     "name": "git",
     "display_name": "Git",
     "description": "Sistema distribuido de controle de versoes.",
     "category": "Desenvolvimento",
-    "icon": "store/icons/git.svg"
+    "icon": "store/icons/git.svg",
+    "aliases": ["git scm"],
+    "keywords": ["repositorio", "commit", "branch", "github"]
   },
   {
     "name": "neovim",
     "display_name": "Neovim",
     "description": "Editor de texto modal e altamente extensivel.",
     "category": "Desenvolvimento",
-    "icon": "store/icons/neovim.png"
+    "icon": "store/icons/neovim.png",
+    "aliases": ["nvim", "vim"],
+    "keywords": ["terminal", "editor", "lua"]
   },
   {
     "name": "geany",
     "display_name": "Geany",
     "description": "IDE leve para varias linguagens.",
     "category": "Desenvolvimento",
-    "icon": "store/icons/geany.png"
+    "icon": "store/icons/geany.png",
+    "aliases": ["editor"],
+    "keywords": ["ide", "codigo", "programacao"]
   },
   {
     "name": "libreoffice-writer",

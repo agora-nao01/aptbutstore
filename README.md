@@ -4,7 +4,10 @@ Uma loja visual de aplicativos Linux baseada no gerenciador de pacotes APT, escr
 
 ## Recursos
 
-- Pesquisa e catalogacao a partir de `apt-cache`
+- Pesquisa inteligente no catalogo externo, sem depender do cache local do APT
+- Suporte a nomes, descricoes, categorias, aliases e palavras-chave
+- Catalogo externo embutido como fallback; a loja nao consulta `apt-cache`
+- Pacotes podem declarar `apt`, `flatpak` ou `snap` no campo `source`
 - Deteccao de pacotes instalados
 - Instalacao e remocao via `pkexec`
 - Integracao com o manifesto do repositorio [aptbutstore](https://github.com/agora-nao01/aptbutstore)

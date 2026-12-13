@@ -20,6 +20,18 @@ struct StoreApp {
     icon: String,
     #[serde(default)]
     category: String,
+    #[serde(default)]
+    aliases: Vec<String>,
+    #[serde(default)]
+    keywords: Vec<String>,
+    #[serde(default = "default_source")]
+    source: String,
+    #[serde(default)]
+    package_id: String,
+}
+
+fn default_source() -> String {
+    "apt".into()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -30,18 +42,18 @@ struct PackageApp {
     category: String,
     installed: bool,
     icon: Option<String>,
+    source: String,
+    package_id: String,
 }
 
 #[derive(Clone, Debug)]
 enum BackgroundMessage {
     Store(Vec<StoreApp>),
-    Packages(Vec<PackageApp>),
     Action(String),
 }
 
 struct AptStoreApp {
     query: String,
-    packages: Vec<PackageApp>,
     store_apps: Vec<StoreApp>,
     merged_apps: Vec<PackageApp>,
     selected: usize,
@@ -50,6 +62,7 @@ struct AptStoreApp {
     action_running: bool,
     status: String,
     textures: HashMap<String, egui::TextureHandle>,
+    category: String,
 }
 
 impl AptStoreApp {
@@ -57,77 +70,96 @@ impl AptStoreApp {
         let (sender, receiver) = mpsc::channel();
         let store_sender = sender.clone();
         thread::spawn(move || {
-            if let Some(apps) = fetch_store() {
-                let _ = store_sender.send(BackgroundMessage::Store(apps));
-            }
-        });
-        let package_sender = sender.clone();
-        thread::spawn(move || {
-            let _ = package_sender.send(BackgroundMessage::Packages(load_apt_packages()));
+            let apps = fetch_store()
+                .or_else(|| parse_store_manifest(include_str!("../store/index.json")).ok())
+                .unwrap_or_default();
+            let _ = store_sender.send(BackgroundMessage::Store(apps));
         });
 
         Self {
             query: String::new(),
-            packages: Vec::new(),
             store_apps: Vec::new(),
             merged_apps: Vec::new(),
             selected: 0,
             receiver,
             sender,
             action_running: false,
-            status: "Carregando catalogo APT...".into(),
+            status: "Carregando catalogo externo...".into(),
             textures: HashMap::new(),
+            category: "Todos".into(),
         }
     }
 
     fn refresh_list(&mut self) {
-        let q = self.query.trim().to_lowercase();
-        let mut results = if q.is_empty() {
-            self.packages.clone()
-        } else {
-            self.packages
-                .iter()
-                .filter(|p| {
-                    p.name.to_lowercase().contains(&q)
-                        || p.display_name.to_lowercase().contains(&q)
-                        || p.description.to_lowercase().contains(&q)
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        };
+        let q = normalize_text(&self.query);
+        let mut results: Vec<(i32, PackageApp)> = Vec::new();
 
         for store in &self.store_apps {
-            if let Some(package) = results.iter_mut().find(|p| p.name == store.name) {
-                if !store.display_name.is_empty() {
-                    package.display_name = store.display_name.clone();
-                }
-                if !store.description.is_empty() {
-                    package.description = store.description.clone();
-                }
-                if !store.category.is_empty() {
-                    package.category = store.category.clone();
-                }
-                package.icon = (!store.icon.is_empty()).then(|| resolve_icon_url(&store.icon));
-            } else if q.is_empty()
-                || store.name.to_lowercase().contains(&q)
-                || store.display_name.to_lowercase().contains(&q)
+            if self.category != "Todos"
+                && normalize_text(&store.category) != normalize_text(&self.category)
             {
-                results.push(PackageApp {
-                    name: store.name.clone(),
-                    display_name: if store.display_name.is_empty() {
-                        store.name.clone()
-                    } else {
-                        store.display_name.clone()
+                continue;
+            }
+
+            let package_id = if store.package_id.is_empty() {
+                store.name.clone()
+            } else {
+                store.package_id.clone()
+            };
+            let source = if store.source.is_empty() {
+                "apt".into()
+            } else {
+                store.source.clone()
+            };
+            let searchable = normalize_text(
+                &[
+                    store.name.as_str(),
+                    store.display_name.as_str(),
+                    store.description.as_str(),
+                    store.category.as_str(),
+                    &store.aliases.join(" "),
+                    &store.keywords.join(" "),
+                ]
+                .join(" "),
+            );
+
+            let score = if q.is_empty() {
+                100
+            } else {
+                search_score(
+                    &q,
+                    &searchable,
+                    &normalize_text(&store.name),
+                    &normalize_text(&store.display_name),
+                )
+            };
+            if q.is_empty() || score > 0 {
+                results.push((
+                    score,
+                    PackageApp {
+                        name: store.name.clone(),
+                        display_name: if store.display_name.is_empty() {
+                            store.name.clone()
+                        } else {
+                            store.display_name.clone()
+                        },
+                        description: store.description.clone(),
+                        category: store.category.clone(),
+                        installed: is_installed(&package_id, &source),
+                        icon: (!store.icon.is_empty()).then(|| resolve_icon_url(&store.icon)),
+                        source,
+                        package_id,
                     },
-                    description: store.description.clone(),
-                    category: store.category.clone(),
-                    installed: is_installed(&store.name),
-                    icon: (!store.icon.is_empty()).then(|| resolve_icon_url(&store.icon)),
-                });
+                ));
             }
         }
+
+        results.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.display_name.cmp(&b.1.display_name))
+        });
         results.truncate(200);
-        self.merged_apps = results;
+        self.merged_apps = results.into_iter().map(|(_, app)| app).collect();
         self.selected = self.selected.min(self.merged_apps.len().saturating_sub(1));
     }
 
@@ -142,16 +174,18 @@ impl AptStoreApp {
             format!("Removendo {package}...")
         };
         let sender = self.sender.clone();
+        let source = self
+            .merged_apps
+            .get(self.selected)
+            .map(|app| app.source.clone())
+            .unwrap_or_else(|| "apt".into());
+        let package_id = self
+            .merged_apps
+            .get(self.selected)
+            .map(|app| app.package_id.clone())
+            .unwrap_or(package.clone());
         thread::spawn(move || {
-            let args = if install {
-                vec!["apt-get", "install", "-y", &package]
-            } else {
-                vec!["apt-get", "remove", "-y", &package]
-            };
-            let result = Command::new("pkexec")
-                .args(args)
-                .stdin(Stdio::null())
-                .output();
+            let result = run_package_action(&source, &package_id, install);
             let message = match result {
                 Ok(output) if output.status.success() => format!(
                     "{} concluido: {}",
@@ -238,11 +272,6 @@ impl eframe::App for AptStoreApp {
                         format!("Catalogo externo: {} aplicativos", self.store_apps.len());
                     self.refresh_list();
                 }
-                BackgroundMessage::Packages(packages) => {
-                    self.packages = packages;
-                    self.status = format!("{} pacotes APT disponiveis", self.packages.len());
-                    self.refresh_list();
-                }
                 BackgroundMessage::Action(message) if message.starts_with("ICON\0") => {
                     let mut parts = message.splitn(3, '\0');
                     let _ = parts.next();
@@ -259,7 +288,12 @@ impl eframe::App for AptStoreApp {
                     self.status = message;
                     let sender = self.sender.clone();
                     thread::spawn(move || {
-                        let _ = sender.send(BackgroundMessage::Packages(load_apt_packages()));
+                        let apps = fetch_store()
+                            .or_else(|| {
+                                parse_store_manifest(include_str!("../store/index.json")).ok()
+                            })
+                            .unwrap_or_default();
+                        let _ = sender.send(BackgroundMessage::Store(apps));
                     });
                 }
             }
@@ -290,17 +324,22 @@ impl eframe::App for AptStoreApp {
                     "Internet",
                     "Jogos",
                     "Midia",
+                    "Escritorio",
                     "Sistema",
                     "Utilidades",
                 ] {
-                    if ui.selectable_label(category == "Todos", category).clicked() {
-                        if category == "Todos" {
-                            self.query.clear();
-                        } else {
-                            self.query = category.to_lowercase();
-                        }
+                    if ui
+                        .selectable_label(self.category == category, category)
+                        .clicked()
+                    {
+                        self.category = category.to_string();
                         self.refresh_list();
                     }
+                }
+                if ui.button("Limpar filtros").clicked() {
+                    self.category = "Todos".into();
+                    self.query.clear();
+                    self.refresh_list();
                 }
             });
 
@@ -312,7 +351,12 @@ impl eframe::App for AptStoreApp {
                     if ui.button("Atualizar").clicked() {
                         let sender = self.sender.clone();
                         thread::spawn(move || {
-                            let _ = sender.send(BackgroundMessage::Packages(load_apt_packages()));
+                            let apps = fetch_store()
+                                .or_else(|| {
+                                    parse_store_manifest(include_str!("../store/index.json")).ok()
+                                })
+                                .unwrap_or_default();
+                            let _ = sender.send(BackgroundMessage::Store(apps));
                         });
                     }
                 });
@@ -374,6 +418,9 @@ impl eframe::App for AptStoreApp {
                                             "Disponivel"
                                         },
                                     );
+                                    if !app.category.is_empty() {
+                                        ui.label(app.category.as_str());
+                                    }
                                     ui.add(egui::Label::new(app.description.as_str()).wrap());
                                 });
                             });
@@ -509,84 +556,97 @@ fn resolve_store_icon(icon: &str) -> String {
     }
 }
 
-fn load_apt_packages() -> Vec<PackageApp> {
-    let output = Command::new("apt-cache")
-        .args(["search", "."])
-        .stdout(Stdio::piped())
-        .output();
-    let mut packages = Vec::new();
-    let Ok(output) = output else { return packages };
-    for line in String::from_utf8_lossy(&output.stdout).lines().take(500) {
-        let Some((name, description)) = line.split_once(" - ") else {
-            continue;
-        };
-        let name = name.trim();
-        if name.is_empty() {
-            continue;
+fn normalize_text(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .map(|c| match c {
+            'á' | 'à' | 'ã' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'õ' | 'ô' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            other => other,
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn search_score(query: &str, searchable: &str, name: &str, display_name: &str) -> i32 {
+    if searchable.contains(query) || name == query || display_name == query {
+        let mut score = 100;
+        if name == query {
+            score += 300;
+        } else if display_name == query {
+            score += 250;
+        } else if name.starts_with(query) || display_name.starts_with(query) {
+            score += 150;
         }
-        packages.push(PackageApp {
-            display_name: name.replace('-', " "),
-            name: name.to_string(),
-            description: description.to_string(),
-            category: guess_category(name, description),
-            installed: is_installed(name),
-            icon: find_icon(name),
-        });
+        return score;
     }
-    packages.sort_by(|a, b| a.name.cmp(&b.name));
-    packages
+
+    let terms = query.split_whitespace().collect::<Vec<_>>();
+    if terms.is_empty() || !terms.iter().all(|term| searchable.contains(term)) {
+        return 0;
+    }
+    50 + terms.len() as i32 * 10
 }
 
-fn is_installed(package: &str) -> bool {
-    Command::new("dpkg-query")
-        .args(["-W", "-f=${db:Status-Abbrev}", package])
-        .output()
-        .ok()
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .is_some_and(|status| status.starts_with("ii "))
-}
-
-fn guess_category(name: &str, description: &str) -> String {
-    let text = format!("{} {}", name, description).to_lowercase();
-    if text.contains("game") || text.contains("jogo") {
-        "Jogos".into()
-    } else if text.contains("browser")
-        || text.contains("mail")
-        || text.contains("network")
-        || text.contains("internet")
-    {
-        "Internet".into()
-    } else if text.contains("image")
-        || text.contains("video")
-        || text.contains("audio")
-        || text.contains("music")
-    {
-        "Midia".into()
-    } else if text.contains("compiler") || text.contains("developer") || text.contains("library") {
-        "Desenvolvimento".into()
-    } else if text.contains("system") || text.contains("kernel") || text.contains("daemon") {
-        "Sistema".into()
-    } else {
-        "Utilidades".into()
+fn is_installed(package: &str, source: &str) -> bool {
+    match source {
+        "flatpak" => Command::new("flatpak")
+            .args(["info", package])
+            .output()
+            .is_ok_and(|output| output.status.success()),
+        "snap" => Command::new("snap")
+            .args(["list", package])
+            .output()
+            .is_ok_and(|output| output.status.success()),
+        _ => Command::new("dpkg-query")
+            .args(["-W", "-f=${db:Status-Abbrev}", package])
+            .output()
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
+            .is_some_and(|status| status.starts_with("ii ")),
     }
 }
 
-fn find_icon(package: &str) -> Option<String> {
-    let bases = [
-        "/usr/share/icons/hicolor/128x128/apps",
-        "/usr/share/icons/hicolor/64x64/apps",
-        "/usr/share/pixmaps",
-        "/usr/share/app-info/icons",
-    ];
-    for base in bases {
-        for extension in ["png", "svg"] {
-            let candidate = format!("{base}/{package}.{extension}");
-            if std::path::Path::new(&candidate).exists() {
-                return Some(candidate);
+fn run_package_action(
+    source: &str,
+    package: &str,
+    install: bool,
+) -> std::io::Result<std::process::Output> {
+    let args: Vec<&str> = match source {
+        "flatpak" => {
+            if install {
+                vec!["flatpak", "install", "-y", "flathub", package]
+            } else {
+                vec!["flatpak", "uninstall", "-y", package]
             }
         }
-    }
-    None
+        "snap" => {
+            if install {
+                vec!["snap", "install", package]
+            } else {
+                vec!["snap", "remove", package]
+            }
+        }
+        _ => {
+            if install {
+                vec!["apt-get", "install", "-y", package]
+            } else {
+                vec!["apt-get", "remove", "-y", package]
+            }
+        }
+    };
+    Command::new("pkexec")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
 }
 
 fn main() -> eframe::Result {
@@ -621,5 +681,23 @@ mod tests {
         let text = r#"{"apps":[{"package":"neovim","description":"Editor"}]}"#;
         let apps = parse_store_manifest(text).unwrap();
         assert_eq!(apps[0].name, "neovim");
+    }
+
+    #[test]
+    fn search_normalizes_accents_and_case() {
+        assert_eq!(normalize_text("VÍdeo & Áudio"), "video audio");
+    }
+
+    #[test]
+    fn search_matches_alias_terms_and_exact_names() {
+        let query = normalize_text("vscode");
+        let searchable = normalize_text("code visual studio code vscode");
+        let score = search_score(
+            &query,
+            &searchable,
+            &normalize_text("code"),
+            &normalize_text("visual studio code"),
+        );
+        assert!(score > 0);
     }
 }
