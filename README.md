@@ -1,0 +1,58 @@
+# APT but Store
+
+Uma loja visual de aplicativos Linux baseada no gerenciador de pacotes APT, escrita em Rust com `egui`.
+
+## Recursos
+
+- Pesquisa e catalogacao a partir de `apt-cache`
+- Deteccao de pacotes instalados
+- Instalacao e remocao via `pkexec`
+- Integracao com o manifesto do repositorio [aptbutstore](https://github.com/agora-nao01/aptbutstore)
+- Suporte a icones locais e remotos
+- Interface responsiva em Rust
+
+## Formato do manifesto externo
+
+O aplicativo procura, em `main` e `master`, por `index.json`, `apps.json` ou `packages.json`.
+Os arquivos podem ser uma lista:
+
+```json
+[
+  {
+    "name": "firefox",
+    "display_name": "Firefox",
+    "description": "Navegador web",
+    "category": "Internet",
+    "icon": "store/icons/firefox.png"
+  }
+]
+```
+
+Tambem aceita:
+
+```json
+{"apps": [{"package": "neovim", "description": "Editor de texto"}]}
+```
+
+Icones relativos sao resolvidos em `raw.githubusercontent.com/agora-nao01/aptbutstore/main/`.
+
+## Catalogo externo
+
+O repositorio fornece um catalogo em [`store/index.json`](store/index.json) e os icones
+em [`store/icons/`](store/icons/). O formato pode ser consumido diretamente pela loja:
+
+```json
+{
+  "name": "firefox",
+  "display_name": "Firefox",
+  "description": "Navegador web",
+  "category": "Internet",
+  "icon": "icons/firefox.png"
+}
+```
+
+## Executar
+
+```bash
+cargo run --release
+```

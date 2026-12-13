@@ -1,0 +1,128 @@
+[
+  {
+    "name": "firefox",
+    "display_name": "Firefox",
+    "description": "Navegador web rapido e aberto.",
+    "category": "Internet",
+    "icon": "store/icons/firefox.png"
+  },
+  {
+    "name": "chromium",
+    "display_name": "Chromium",
+    "description": "Navegador de codigo aberto baseado no Chromium.",
+    "category": "Internet",
+    "icon": "store/icons/chromium.png"
+  },
+  {
+    "name": "code",
+    "display_name": "Visual Studio Code",
+    "description": "Editor de codigo e ambiente de desenvolvimento.",
+    "category": "Desenvolvimento",
+    "icon": "store/icons/code.svg"
+  },
+  {
+    "name": "git",
+    "display_name": "Git",
+    "description": "Sistema distribuido de controle de versoes.",
+    "category": "Desenvolvimento",
+    "icon": "store/icons/git.svg"
+  },
+  {
+    "name": "neovim",
+    "display_name": "Neovim",
+    "description": "Editor de texto modal e altamente extensivel.",
+    "category": "Desenvolvimento",
+    "icon": "store/icons/neovim.png"
+  },
+  {
+    "name": "geany",
+    "display_name": "Geany",
+    "description": "IDE leve para varias linguagens.",
+    "category": "Desenvolvimento",
+    "icon": "store/icons/geany.png"
+  },
+  {
+    "name": "libreoffice-writer",
+    "display_name": "LibreOffice Writer",
+    "description": "Editor de documentos para texto e publicacao.",
+    "category": "Escritorio",
+    "icon": "store/icons/libreoffice-writer.svg"
+  },
+  {
+    "name": "libreoffice-calc",
+    "display_name": "LibreOffice Calc",
+    "description": "Planilhas e analise de dados.",
+    "category": "Escritorio",
+    "icon": "store/icons/libreoffice-calc.svg"
+  },
+  {
+    "name": "gimp",
+    "display_name": "GIMP",
+    "description": "Edicao profissional de imagens.",
+    "category": "Midia",
+    "icon": "store/icons/gimp.png"
+  },
+  {
+    "name": "vlc",
+    "display_name": "VLC",
+    "description": "Reprodutor de audio e video.",
+    "category": "Midia",
+    "icon": "store/icons/vlc.png"
+  },
+  {
+    "name": "audacity",
+    "display_name": "Audacity",
+    "description": "Edicao e gravacao de audio.",
+    "category": "Midia",
+    "icon": "store/icons/audacity.svg"
+  },
+  {
+    "name": "inkscape",
+    "display_name": "Inkscape",
+    "description": "Editor de graficos vetoriais.",
+    "category": "Midia",
+    "icon": "store/icons/inkscape.svg"
+  },
+  {
+    "name": "blender",
+    "display_name": "Blender",
+    "description": "Modelagem, animacao e renderizacao 3D.",
+    "category": "Midia",
+    "icon": "store/icons/blender.svg"
+  },
+  {
+    "name": "kdenlive",
+    "display_name": "Kdenlive",
+    "description": "Editor nao linear de video.",
+    "category": "Midia",
+    "icon": "store/icons/kdenlive.svg"
+  },
+  {
+    "name": "steam",
+    "display_name": "Steam",
+    "description": "Loja e plataforma para jogos.",
+    "category": "Jogos",
+    "icon": "store/icons/steam.png"
+  },
+  {
+    "name": "thunderbird",
+    "display_name": "Thunderbird",
+    "description": "Cliente de email e calendario.",
+    "category": "Internet",
+    "icon": "store/icons/thunderbird.svg"
+  },
+  {
+    "name": "htop",
+    "display_name": "Htop",
+    "description": "Monitor interativo de processos e recursos.",
+    "category": "Sistema",
+    "icon": "store/icons/htop.svg"
+  },
+  {
+    "name": "curl",
+    "display_name": "curl",
+    "description": "Cliente de linha de comando para URLs.",
+    "category": "Utilidades",
+    "icon": "store/icons/curl.svg"
+  }
+]
