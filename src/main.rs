@@ -28,6 +28,8 @@ struct StoreApp {
     source: String,
     #[serde(default)]
     package_id: String,
+    #[serde(default)]
+    url: String,
 }
 
 fn default_source() -> String {
@@ -44,6 +46,7 @@ struct PackageApp {
     icon: Option<String>,
     source: String,
     package_id: String,
+    url: String,
 }
 
 #[derive(Clone, Debug)]
@@ -149,6 +152,7 @@ impl AptStoreApp {
                         icon: (!store.icon.is_empty()).then(|| resolve_icon_url(&store.icon)),
                         source,
                         package_id,
+                        url: store.url.clone(),
                     },
                 ));
             }
@@ -184,8 +188,13 @@ impl AptStoreApp {
             .get(self.selected)
             .map(|app| app.package_id.clone())
             .unwrap_or(package.clone());
+        let url = self
+            .merged_apps
+            .get(self.selected)
+            .map(|app| app.url.clone())
+            .unwrap_or_default();
         thread::spawn(move || {
-            let result = run_package_action(&source, &package_id, install);
+            let result = run_package_action(&source, &package_id, &url, install);
             let message = match result {
                 Ok(output) if output.status.success() => format!(
                     "{} concluido: {}",
@@ -443,11 +452,29 @@ impl eframe::App for AptStoreApp {
                             {
                                 remove = Some(app.name);
                             }
-                        } else if ui
-                            .add_enabled(!self.action_running, egui::Button::new("Instalar"))
-                            .clicked()
-                        {
-                            install = Some(app.name);
+                        } else {
+                            let available = source_available(&app.source, &app.url);
+                            let label = match app.source.as_str() {
+                                "download" | "direct" | "store" => "Abrir",
+                                "apt" if !available => "APT indisponivel",
+                                "flatpak" if !available => "Flatpak indisponivel",
+                                "snap" if !available => "Snap indisponivel",
+                                _ => "Instalar",
+                            };
+                            if ui
+                                .add_enabled(
+                                    !self.action_running
+                                        && (available
+                                            || matches!(
+                                                app.source.as_str(),
+                                                "download" | "direct" | "store"
+                                            )),
+                                    egui::Button::new(label),
+                                )
+                                .clicked()
+                            {
+                                install = Some(app.name);
+                            }
                         }
                     });
                 });
@@ -606,22 +633,44 @@ fn is_installed(package: &str, source: &str) -> bool {
             .args(["list", package])
             .output()
             .is_ok_and(|output| output.status.success()),
-        _ => Command::new("dpkg-query")
-            .args(["-W", "-f=${db:Status-Abbrev}", package])
-            .output()
-            .ok()
-            .and_then(|output| String::from_utf8(output.stdout).ok())
-            .is_some_and(|status| status.starts_with("ii ")),
+        "apt" => {
+            if !command_exists("dpkg-query") {
+                return false;
+            }
+            Command::new("dpkg-query")
+                .args(["-W", "-f=${db:Status-Abbrev}", package])
+                .output()
+                .ok()
+                .and_then(|output| String::from_utf8(output.stdout).ok())
+                .is_some_and(|status| status.starts_with("ii "))
+        }
+        _ => false,
     }
 }
 
 fn run_package_action(
     source: &str,
     package: &str,
+    url: &str,
     install: bool,
 ) -> std::io::Result<std::process::Output> {
+    if matches!(source, "download" | "direct" | "store") {
+        if url.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Este aplicativo nao possui URL configurada",
+            ));
+        }
+        return Command::new("xdg-open").arg(url).output();
+    }
     let args: Vec<&str> = match source {
         "flatpak" => {
+            if !command_exists("flatpak") {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Flatpak nao esta instalado neste sistema",
+                ));
+            }
             if install {
                 vec!["flatpak", "install", "-y", "flathub", package]
             } else {
@@ -629,24 +678,66 @@ fn run_package_action(
             }
         }
         "snap" => {
+            if !command_exists("snap") {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "Snap nao esta instalado neste sistema",
+                ));
+            }
             if install {
                 vec!["snap", "install", package]
             } else {
                 vec!["snap", "remove", package]
             }
         }
-        _ => {
+        "apt" => {
+            if !command_exists("apt-get") {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "APT nao esta disponivel neste sistema",
+                ));
+            }
+            if !command_exists("pkexec") {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "pkexec nao esta disponivel para autorizacao",
+                ));
+            }
             if install {
                 vec!["apt-get", "install", "-y", package]
             } else {
                 vec!["apt-get", "remove", "-y", package]
             }
         }
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("Fonte de pacote desconhecida: {source}"),
+            ))
+        }
     };
     Command::new("pkexec")
         .args(args)
         .stdin(Stdio::null())
         .output()
+}
+
+fn command_exists(command: &str) -> bool {
+    std::env::var_os("PATH")
+        .unwrap_or_default()
+        .to_string_lossy()
+        .split(':')
+        .any(|directory| std::path::Path::new(directory).join(command).is_file())
+}
+
+fn source_available(source: &str, url: &str) -> bool {
+    match source {
+        "flatpak" => command_exists("flatpak"),
+        "snap" => command_exists("snap"),
+        "apt" => command_exists("apt-get") && command_exists("pkexec"),
+        "download" | "direct" | "store" => !url.is_empty(),
+        _ => false,
+    }
 }
 
 fn main() -> eframe::Result {

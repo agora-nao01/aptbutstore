@@ -8,6 +8,20 @@ Uma loja visual de aplicativos Linux baseada no gerenciador de pacotes APT, escr
 - Suporte a nomes, descricoes, categorias, aliases e palavras-chave
 - Catalogo externo embutido como fallback; a loja nao consulta `apt-cache`
 - Pacotes podem declarar `apt`, `flatpak` ou `snap` no campo `source`
+- A loja funciona em sistemas sem APT: fontes APT ficam desativadas e fontes `download`, `direct` ou `store` podem abrir URLs sem um gerenciador de pacotes
+
+## Uso sem APT
+
+O APT but Store pode iniciar, listar o catalogo e pesquisar aplicativos em qualquer
+Linux com suporte grafico. O gerenciador APT nao precisa estar instalado. Ao usar um
+aplicativo declarado com `"source": "apt"`, o botao sera desativado automaticamente
+quando `apt-get`, `dpkg-query` ou `pkexec` nao estiverem disponiveis.
+
+Aplicativos disponiveis sem APT podem usar:
+
+```json
+{"name":"app","display_name":"Aplicativo","source":"download","url":"https://example.com/app"}
+```
 - Deteccao de pacotes instalados
 - Instalacao e remocao via `pkexec`
 - Integracao com o manifesto do repositorio [aptbutstore](https://github.com/agora-nao01/aptbutstore)
