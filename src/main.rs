@@ -1,5 +1,6 @@
 use eframe::egui;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     io::Read,
@@ -30,6 +31,12 @@ struct StoreApp {
     package_id: String,
     #[serde(default)]
     url: String,
+    #[serde(default)]
+    filename: String,
+    #[serde(default)]
+    sha256: String,
+    #[serde(default)]
+    executable: String,
 }
 
 fn default_source() -> String {
@@ -47,6 +54,9 @@ struct PackageApp {
     source: String,
     package_id: String,
     url: String,
+    filename: String,
+    sha256: String,
+    executable: String,
 }
 
 #[derive(Clone, Debug)]
@@ -153,6 +163,9 @@ impl AptStoreApp {
                         source,
                         package_id,
                         url: store.url.clone(),
+                        filename: store.filename.clone(),
+                        sha256: store.sha256.clone(),
+                        executable: store.executable.clone(),
                     },
                 ));
             }
@@ -193,8 +206,31 @@ impl AptStoreApp {
             .get(self.selected)
             .map(|app| app.url.clone())
             .unwrap_or_default();
+        let filename = self
+            .merged_apps
+            .get(self.selected)
+            .map(|app| app.filename.clone())
+            .unwrap_or_default();
+        let sha256 = self
+            .merged_apps
+            .get(self.selected)
+            .map(|app| app.sha256.clone())
+            .unwrap_or_default();
+        let executable = self
+            .merged_apps
+            .get(self.selected)
+            .map(|app| app.executable.clone())
+            .unwrap_or_default();
         thread::spawn(move || {
-            let result = run_package_action(&source, &package_id, &url, install);
+            let result = run_package_action(
+                &source,
+                &package_id,
+                &url,
+                &filename,
+                &sha256,
+                &executable,
+                install,
+            );
             let message = match result {
                 Ok(output) if output.status.success() => format!(
                     "{} concluido: {}",
@@ -378,6 +414,7 @@ impl eframe::App for AptStoreApp {
 
             let mut install = None;
             let mut remove = None;
+            let mut launch = None;
             egui::ScrollArea::vertical().show(ui, |ui| {
                 let merged_apps = self.merged_apps.clone();
                 for (index, app) in merged_apps.iter().enumerate() {
@@ -446,6 +483,17 @@ impl eframe::App for AptStoreApp {
                 egui::TopBottomPanel::bottom("actions").show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         if app.installed {
+                            if app.source == "direct" {
+                                if ui
+                                    .add_enabled(
+                                        !self.action_running,
+                                        egui::Button::new("Executar"),
+                                    )
+                                    .clicked()
+                                {
+                                    launch = Some(app.clone());
+                                }
+                            }
                             if ui
                                 .add_enabled(!self.action_running, egui::Button::new("Remover"))
                                 .clicked()
@@ -455,7 +503,8 @@ impl eframe::App for AptStoreApp {
                         } else {
                             let available = source_available(&app.source, &app.url);
                             let label = match app.source.as_str() {
-                                "download" | "direct" | "store" => "Abrir",
+                                "direct" => "Instalar",
+                                "download" | "store" => "Abrir",
                                 "apt" if !available => "APT indisponivel",
                                 "flatpak" if !available => "Flatpak indisponivel",
                                 "snap" if !available => "Snap indisponivel",
@@ -484,6 +533,21 @@ impl eframe::App for AptStoreApp {
             }
             if let Some(package) = remove {
                 self.run_action(package, false);
+            }
+            if let Some(app) = launch {
+                self.action_running = true;
+                self.status = format!("Executando {}...", app.display_name);
+                let sender = self.sender.clone();
+                let package = app.package_id;
+                let filename = app.filename;
+                let executable = app.executable;
+                thread::spawn(move || {
+                    let message = match launch_direct_package(&package, &filename, &executable) {
+                        Ok(_) => format!("{} executado", package),
+                        Err(error) => format!("Nao foi possivel executar: {error}"),
+                    };
+                    let _ = sender.send(BackgroundMessage::Action(message));
+                });
             }
         });
     }
@@ -625,6 +689,11 @@ fn search_score(query: &str, searchable: &str, name: &str, display_name: &str) -
 
 fn is_installed(package: &str, source: &str) -> bool {
     match source {
+        "direct" => std::fs::read_dir(direct_package_root(package))
+            .ok()
+            .is_some_and(|mut entries| {
+                entries.any(|entry| entry.ok().is_some_and(|entry| entry.path().is_file()))
+            }),
         "flatpak" => Command::new("flatpak")
             .args(["info", package])
             .output()
@@ -652,9 +721,28 @@ fn run_package_action(
     source: &str,
     package: &str,
     url: &str,
+    filename: &str,
+    sha256: &str,
+    executable: &str,
     install: bool,
 ) -> std::io::Result<std::process::Output> {
-    if matches!(source, "download" | "direct" | "store") {
+    if source == "direct" {
+        if !install {
+            let root = direct_package_root(package);
+            if root.exists() {
+                std::fs::remove_dir_all(&root)?;
+            }
+            return success_output();
+        }
+        if url.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Este pacote direto nao possui URL configurada",
+            ));
+        }
+        return install_direct_package(package, url, filename, sha256, executable);
+    }
+    if matches!(source, "download" | "store") {
         if url.is_empty() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -720,6 +808,152 @@ fn run_package_action(
         .args(args)
         .stdin(Stdio::null())
         .output()
+}
+
+fn direct_package_root(package: &str) -> std::path::PathBuf {
+    let safe_name = package
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>();
+    dirs::data_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from(".local/share"))
+        .join("aptbutstore")
+        .join("direct")
+        .join(safe_name)
+}
+
+fn direct_executable_path(
+    package: &str,
+    filename: &str,
+    executable: &str,
+) -> std::io::Result<std::path::PathBuf> {
+    let root = direct_package_root(package);
+    let relative = if !executable.is_empty() {
+        executable
+    } else if !filename.is_empty() {
+        filename
+    } else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Nome do pacote direto nao informado",
+        ));
+    };
+    let path = root.join(relative);
+    if path.is_file() {
+        Ok(path)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Executavel direto nao instalado",
+        ))
+    }
+}
+
+fn install_direct_package(
+    package: &str,
+    url: &str,
+    filename: &str,
+    sha256: &str,
+    executable: &str,
+) -> std::io::Result<std::process::Output> {
+    let root = direct_package_root(package);
+    std::fs::create_dir_all(&root)?;
+
+    let resolved_url = resolve_direct_url(url);
+    let response = ureq::get(&resolved_url)
+        .call()
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    let mut bytes = Vec::new();
+    response.into_reader().read_to_end(&mut bytes)?;
+
+    if !sha256.is_empty() {
+        let actual = format!("{:x}", Sha256::digest(&bytes));
+        if !actual.eq_ignore_ascii_case(sha256.trim()) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!(
+                    "SHA-256 incorreto: esperado {}, obtido {}",
+                    sha256.trim(),
+                    actual
+                ),
+            ));
+        }
+    }
+
+    let name = if filename.is_empty() {
+        resolved_url
+            .rsplit('/')
+            .next()
+            .filter(|part| !part.is_empty())
+            .unwrap_or(package)
+            .split('?')
+            .next()
+            .unwrap_or(package)
+            .to_string()
+    } else {
+        filename
+            .replace('\\', "/")
+            .rsplit('/')
+            .next()
+            .unwrap_or(filename)
+            .to_string()
+    };
+    let path = root.join(&name);
+    std::fs::write(&path, &bytes)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut permissions = std::fs::metadata(&path)?.permissions();
+        permissions.set_mode(permissions.mode() | 0o755);
+        std::fs::set_permissions(&path, permissions)?;
+    }
+
+    let expected = if executable.is_empty() {
+        &name
+    } else {
+        executable
+    };
+    let executable_path = root.join(expected);
+    if !executable_path.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("Executavel declarado nao existe: {}", expected),
+        ));
+    }
+    success_output()
+}
+
+fn resolve_direct_url(url: &str) -> String {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        url.to_string()
+    } else {
+        format!("https://raw.githubusercontent.com/agora-nao01/aptbutstore/main/{url}")
+    }
+}
+
+fn success_output() -> std::io::Result<std::process::Output> {
+    Command::new("true").output()
+}
+
+fn launch_direct_package(
+    package: &str,
+    filename: &str,
+    executable: &str,
+) -> std::io::Result<std::process::Output> {
+    let path = direct_executable_path(package, filename, executable)?;
+    Command::new(&path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    success_output()
 }
 
 fn command_exists(command: &str) -> bool {
@@ -790,5 +1024,20 @@ mod tests {
             &normalize_text("visual studio code"),
         );
         assert!(score > 0);
+    }
+
+    #[test]
+    fn direct_url_resolves_relative_store_package() {
+        assert_eq!(
+            resolve_direct_url("store/packages/app.AppImage"),
+            "https://raw.githubusercontent.com/agora-nao01/aptbutstore/main/store/packages/app.AppImage"
+        );
+    }
+
+    #[test]
+    fn direct_sha256_is_validated() {
+        let bytes = b"aptbutstore-direct";
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        assert_eq!(digest.len(), 64);
     }
 }

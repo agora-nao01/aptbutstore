@@ -1,5 +1,17 @@
 [
   {
+    "name": "aptbutstore",
+    "display_name": "APT but Store",
+    "description": "Loja direta para pesquisar, instalar e executar aplicativos sem gerenciadores de pacotes.",
+    "category": "Utilidades",
+    "icon": "store/icons/package.svg",
+    "source": "direct",
+    "url": "store/packages/aptbutstore-linux-x86_64",
+    "filename": "aptbutstore-linux-x86_64",
+    "executable": "aptbutstore-linux-x86_64",
+    "sha256": "89bd4ac8abe43e690cf5ac6a357ba250876a1f7047b2310bd892c2db3d7702ec"
+  },
+  {
     "name": "firefox",
     "display_name": "Firefox",
     "description": "Navegador web rapido e aberto.",

@@ -22,6 +22,30 @@ Aplicativos disponiveis sem APT podem usar:
 ```json
 {"name":"app","display_name":"Aplicativo","source":"download","url":"https://example.com/app"}
 ```
+
+## Pacotes diretos independentes
+
+Pacotes `direct` sao baixados sem apt, dpkg, Flatpak ou Snap. A loja grava o arquivo
+em `~/.local/share/aptbutstore/direct/<pacote>`, verifica o SHA-256 opcional e aplica
+permissao executavel. O formato aceita AppImages ou executaveis portaveis:
+
+```json
+{
+  "name": "meu-app",
+  "display_name": "Meu App",
+  "description": "Aplicativo portavel",
+  "category": "Utilidades",
+  "icon": "store/icons/package.svg",
+  "source": "direct",
+  "url": "store/packages/meu-app.AppImage",
+  "filename": "Meu-App.AppImage",
+  "executable": "Meu-App.AppImage",
+  "sha256": "hash-opcional"
+}
+```
+
+Arquivos relativos em `url` sao carregados pelo GitHub raw. Remover o pacote elimina
+somente sua pasta em `~/.local/share/aptbutstore/direct/`.
 - Deteccao de pacotes instalados
 - Instalacao e remocao via `pkexec`
 - Integracao com o manifesto do repositorio [aptbutstore](https://github.com/agora-nao01/aptbutstore)
